@@ -55,9 +55,15 @@ class FCMServiceImpl implements FCMService {
 			.setBody(request.getMessage())
 			.setImage(request.getThumbnailLink());
 
-		return Message.builder()
+		Message.Builder messageBuilder = Message.builder()
 			.setTopic(request.getTopic())
 			.setNotification(notificationBuilder.build());
+
+		if (request.getData() != null && !request.getData().isEmpty()) {
+			messageBuilder.putAllData(request.getData());
+		}
+
+		return messageBuilder;
 	}
 
 	private MulticastMessage.Builder getPreconfiguredMulticastMessageBuilder(PushNotificationUserRequest request) {
