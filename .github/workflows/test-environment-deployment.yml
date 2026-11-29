@@ -34,4 +34,6 @@ jobs:
           TEST_ENVIRONMENT_IP: ${{ secrets.TEST_ENVIRONMENT_IP }}
           TEST_ENVIRONMENT_BE_APP_PATH: ${{ secrets.TEST_ENVIRONMENT_BE_APP_PATH }}
           TEST_ENVIRONMENT_DEPLOYMENT_BRANCH: ${{ env.TEST_ENVIRONMENT_DEPLOYMENT_BRANCH }}
+          KICK_CLIENT_ID: ${{ secrets.KICK_CLIENT_ID }}
+          KICK_CLIENT_SECRET: ${{ secrets.KICK_CLIENT_SECRET }}
         run: bash .github/workflows/test/deploy.sh

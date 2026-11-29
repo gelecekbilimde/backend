@@ -37,6 +37,7 @@ build/
 
 /src/main/resources/dev.properties
 /src/main/resources/serviceAccountKey.json
+/src/main/resources/secrets.properties
 /src/main/resources/certs/private.key
 
 # Environment & secret files
