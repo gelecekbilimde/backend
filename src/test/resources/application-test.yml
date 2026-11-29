@@ -1,0 +1,3 @@
+# Testlerde bilim akışı zamanlayıcısı dış sitelere istek atmasın.
+feed:
+  initial-delay-ms: 86400000
