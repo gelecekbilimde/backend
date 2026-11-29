@@ -4,7 +4,7 @@ name: Push Worker
 #  - Pull request: testler
 #  - main'e merge / elle çalıştırma: Cloudflare'e yükle
 #
-# Gerekli secret'lar: CLOUDFLARE_API_TOKEN (Workers Scripts + Workers KV Storage: Edit), CLOUDFLARE_ACCOUNT_ID
+# Gerekli secret: CLOUDFLARE_API_TOKEN ("Edit Cloudflare Workers" şablonu). Hesap kimliği wrangler.toml'da.
 # İsteğe bağlı secret'lar: KICK_CLIENT_ID, KICK_CLIENT_SECRET, YOUTUBE_DATA_API_KEY
 
 on:
@@ -41,7 +41,6 @@ jobs:
         working-directory: push-worker
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -50,8 +49,8 @@ jobs:
 
       - name: Check Cloudflare credentials
         run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::error::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID secret'ları tanımlı değil."
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN secret'ı tanımlı değil."
             exit 1
           fi
 

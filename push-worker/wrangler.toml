@@ -1,5 +1,7 @@
 # Gelecek Bilimde anlık bildirim servisi — Cloudflare Workers (ücretsiz plan)
 name = "gelecekbilimde-push"
+# bilimdegelecek@gmail.com Cloudflare hesabı (adres: https://gelecekbilimde-push.bilimdegelecek.workers.dev)
+account_id = "e5387645aac1da407a3c1d4a385c8fe5"
 main = "src/index.js"
 compatibility_date = "2025-11-01"
 workers_dev = true

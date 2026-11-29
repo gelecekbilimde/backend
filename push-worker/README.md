@@ -13,13 +13,10 @@ F-Droid (Google'sız) uygulamasına **anlık** bildirim gönderen küçük bir C
 | Secret | Açıklama |
 | --- | --- |
 | `CLOUDFLARE_API_TOKEN` | Cloudflare → My Profile → API Tokens → "Edit Cloudflare Workers" şablonu |
-| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare panelinde Workers sayfasının sağında |
 | `KICK_CLIENT_ID`, `KICK_CLIENT_SECRET` | Kick canlı yayın bildirimi için |
 | `YOUTUBE_DATA_API_KEY` | (İsteğe bağlı) YouTube canlı yayın / prömiyer ayrımı |
 
-İlk kez: Cloudflare panelinde Workers sayfasından bir `workers.dev` alt alan adı seçilmelidir.
-
-Yayın sonrası iş akışı özetinde servis adresi görünür (`https://gelecekbilimde-push.<alt-alan>.workers.dev`). Bu adres Android reposunda `PUSH_API_BASE_URL` değişkeni olarak tanımlanır.
+Hesap: bilimdegelecek@gmail.com (kimlik `wrangler.toml` içinde). Servis adresi: `https://gelecekbilimde-push.bilimdegelecek.workers.dev`. Bu adres Android reposunda `PUSH_API_BASE_URL` değişkeni olarak tanımlanır.
 
 ## Test
 
