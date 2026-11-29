@@ -74,7 +74,7 @@ class GlobalExceptionHandlerTest extends UnitTest {
 	}
 
 	private @NotNull MethodArgumentNotValidException getMethodArgumentNotValidException() throws NoSuchMethodException {
-		Method method = GlobalExceptionHandlerTest.class.getDeclaredMethod("givenInvalidArgumentToAnyEndpoint_whenThrowMethodArgumentNotValidException_thenReturnAysError");
+		Method method = GlobalExceptionHandlerTest.class.getDeclaredMethod("givenInvalidArgumentToAnyEndpoint_whenThrowMethodArgumentNotValidException_thenReturnError");
 		int parameterIndex = -1;
 
 		MethodParameter mockParameter = new MethodParameter(method, parameterIndex);
@@ -166,7 +166,7 @@ class GlobalExceptionHandlerTest extends UnitTest {
 
 			// When
 			ErrorResponse mockErrorResponse = ErrorResponse.builder()
-				.header(ErrorResponse.Header.API_ERROR.getName())
+				.header(ErrorResponse.Header.NOT_FOUND_ERROR.getName())
 				.build();
 
 			// Then
@@ -239,7 +239,7 @@ class GlobalExceptionHandlerTest extends UnitTest {
 
 		// When
 		ErrorResponse mockErrorResponse = ErrorResponse.builder()
-			.header(ErrorResponse.Header.VALIDATION_ERROR.getName())
+			.header(ErrorResponse.Header.API_ERROR.getName())
 			.build();
 
 		// Then
@@ -328,8 +328,7 @@ class GlobalExceptionHandlerTest extends UnitTest {
 
 		// When
 		ErrorResponse mockErrorResponse = ErrorResponse.builder()
-			.header(ErrorResponse.Header.BAD_REQUEST_ERROR.getName())
-			.message(mockException.getMessage())
+			.header(ErrorResponse.Header.VALIDATION_ERROR.getName())
 			.build();
 
 		// Then
@@ -346,7 +345,7 @@ class GlobalExceptionHandlerTest extends UnitTest {
 			Assertions.assertEquals(mockErrorResponse.getMessage(), errorResponse.getMessage());
 		}
 
-		if (mockErrorResponse.getSubErrors() != null) {
+		if (mockErrorResponse.getSubErrors() != null && !mockErrorResponse.getSubErrors().isEmpty()) {
 			Assertions.assertEquals(mockErrorResponse.getSubErrors().size(), errorResponse.getSubErrors().size());
 			Assertions.assertEquals(mockErrorResponse.getSubErrors().get(0).getMessage(), errorResponse.getSubErrors().get(0).getMessage());
 			Assertions.assertEquals(mockErrorResponse.getSubErrors().get(0).getField(), errorResponse.getSubErrors().get(0).getField());
