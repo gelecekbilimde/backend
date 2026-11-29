@@ -2,6 +2,9 @@ server:
   port: 9090
 
 spring:
+  config:
+    # Sunucuda deploy sırasında GitHub secret'larından üretilir (git'e girmez).
+    import: optional:classpath:secrets.properties
   datasource:
     url: jdbc:postgresql://${DATABASE_IP:localhost}:${DATABASE_PORT:5433}/gelecekbilimde
     username: ${DATABASE_USER:gelecekbilimde}
