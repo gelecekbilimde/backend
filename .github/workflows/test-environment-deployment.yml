@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
 
 jobs:
   build:
@@ -36,4 +37,6 @@ jobs:
           TEST_ENVIRONMENT_DEPLOYMENT_BRANCH: ${{ env.TEST_ENVIRONMENT_DEPLOYMENT_BRANCH }}
           KICK_CLIENT_ID: ${{ secrets.KICK_CLIENT_ID }}
           KICK_CLIENT_SECRET: ${{ secrets.KICK_CLIENT_SECRET }}
+          YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
+          API_DOMAIN: ${{ vars.API_DOMAIN }}
         run: bash .github/workflows/test/deploy.sh
