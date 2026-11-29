@@ -7,7 +7,7 @@ import com.github.dockerjava.api.exception.NotFoundException;
 import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.constraints.NotNull;
 import lombok.extern.slf4j.Slf4j;
-import org.gelecekbilimde.scienceplatform.RestControllerTest;
+import org.gelecekbilimde.scienceplatform.UnitTest;
 import org.gelecekbilimde.scienceplatform.common.exception.AbstractAuthException;
 import org.gelecekbilimde.scienceplatform.common.exception.AbstractNotFoundException;
 import org.gelecekbilimde.scienceplatform.common.exception.AbstractServerException;
@@ -35,7 +35,7 @@ import java.rmi.ServerException;
 import java.sql.SQLException;
 
 @Slf4j
-class GlobalExceptionHandlerTest extends RestControllerTest {
+class GlobalExceptionHandlerTest extends UnitTest {
 
 	@InjectMocks
 	private GlobalExceptionHandler globalExceptionHandler;
