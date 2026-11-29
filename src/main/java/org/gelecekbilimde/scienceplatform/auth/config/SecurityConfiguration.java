@@ -53,6 +53,8 @@ class SecurityConfiguration {
 				.permitAll()
 				.requestMatchers(HttpMethod.GET, "/api/v1/user/*/followers", "/api/v1/user/*/followings")
 				.permitAll()
+				.requestMatchers("/api/v1/push/unifiedpush", "/api/v1/push/unifiedpush/vapid-key")
+				.permitAll()
 				.anyRequest()
 				.authenticated()
 			)

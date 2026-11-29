@@ -7,6 +7,7 @@ import org.gelecekbilimde.scienceplatform.notification.model.request.PushNotific
 import org.gelecekbilimde.scienceplatform.notification.model.request.PushNotificationUserRequest;
 import org.gelecekbilimde.scienceplatform.notification.service.FCMService;
 import org.gelecekbilimde.scienceplatform.notification.service.PushNotificationService;
+import org.gelecekbilimde.scienceplatform.notification.unifiedpush.UnifiedPushService;
 import org.springframework.stereotype.Service;
 
 import java.util.concurrent.ExecutionException;
@@ -17,6 +18,7 @@ import java.util.concurrent.ExecutionException;
 class PushNotificationServiceImpl implements PushNotificationService {
 
 	private final FCMService fcmService;
+	private final UnifiedPushService unifiedPushService;
 
 	/**
 	 * Send push notification to user by user id.
@@ -44,6 +46,12 @@ class PushNotificationServiceImpl implements PushNotificationService {
 	 * );
 	 */
 	public void sendPushNotificationToTopic(PushNotificationTopicRequest request) {
+		try {
+			// Google'sız cihazlar (F-Droid sürümü) FCM'den bağımsız olarak bildirimi alsın.
+			unifiedPushService.sendToTopic(request);
+		} catch (Exception exception) {
+			log.error("Error while sending UnifiedPush notification to topic: {}", request.getTopic(), exception);
+		}
 		try {
 			fcmService.sendMessageToTopic(request);
 		} catch (InterruptedException | ExecutionException exception) {
