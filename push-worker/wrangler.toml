@@ -1,0 +1,28 @@
+# Gelecek Bilimde anlık bildirim servisi — Cloudflare Workers (ücretsiz plan)
+name = "gelecekbilimde-push"
+main = "src/index.js"
+compatibility_date = "2025-11-01"
+workers_dev = true
+
+# Her dakika YouTube ve Kick kontrolü
+[triggers]
+crons = ["* * * * *"]
+
+# Abonelikler, VAPID anahtarı ve kontrol durumu. id, deploy iş akışında otomatik doldurulur.
+[[kv_namespaces]]
+binding = "PUSH_KV"
+id = "__PUSH_KV_ID__"
+
+# Gönderimleri ayrı isteklere bölmek için kendine bağlantı (ücretsiz plan işlem süresi sınırı)
+[[services]]
+binding = "SELF"
+service = "gelecekbilimde-push"
+
+[vars]
+YOUTUBE_CHANNEL_ID = "UC03cpKIZShIWoSBhfVE5bog"
+KICK_CHANNEL_SLUG = "gelecekbilimde"
+VAPID_SUBJECT = "mailto:info@gelecekbilimde.net"
+
+# Gizli değerler (deploy iş akışı GitHub secret'larından yazar):
+#   KICK_CLIENT_ID, KICK_CLIENT_SECRET  → Kick canlı yayın bildirimi
+#   YOUTUBE_DATA_API_KEY                → YouTube canlı yayın / prömiyer ayrımı (yoksa her yeni video "yeni video" sayılır)

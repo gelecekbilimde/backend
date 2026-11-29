@@ -1,0 +1,107 @@
+name: Push Worker
+
+# Anlık bildirim servisi (push-worker/, Cloudflare Workers).
+#  - Pull request: testler
+#  - main'e merge / elle çalıştırma: Cloudflare'e yükle
+#
+# Gerekli secret'lar: CLOUDFLARE_API_TOKEN (Workers Scripts + Workers KV Storage: Edit), CLOUDFLARE_ACCOUNT_ID
+# İsteğe bağlı secret'lar: KICK_CLIENT_ID, KICK_CLIENT_SECRET, YOUTUBE_DATA_API_KEY
+
+on:
+  pull_request:
+    paths: ['push-worker/**', '.github/workflows/push-worker.yml']
+  push:
+    branches: [main]
+    paths: ['push-worker/**', '.github/workflows/push-worker.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: push-worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: test
+    runs-on: ubuntu-latest
+    concurrency: push-worker-deploy
+    defaults:
+      run:
+        working-directory: push-worker
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check Cloudflare credentials
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID secret'ları tanımlı değil."
+            exit 1
+          fi
+
+      - name: Install wrangler
+        run: npm install --no-save wrangler@4
+
+      - name: Ensure KV namespace
+        run: |
+          find_id() { npx wrangler kv namespace list | jq -r '.[] | select(.title=="PUSH_KV" or .title=="gelecekbilimde-push-PUSH_KV") | .id' | head -n1; }
+          ID="$(find_id)"
+          if [ -z "$ID" ]; then
+            npx wrangler kv namespace create PUSH_KV
+            ID="$(find_id)"
+          fi
+          test -n "$ID"
+          sed -i "s/__PUSH_KV_ID__/$ID/" wrangler.toml
+
+      - name: Deploy
+        id: deploy
+        run: |
+          npx wrangler deploy | tee deploy.log
+          URL="$(grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' deploy.log | head -n1)"
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+
+      - name: Set secrets
+        env:
+          KICK_CLIENT_ID: ${{ secrets.KICK_CLIENT_ID }}
+          KICK_CLIENT_SECRET: ${{ secrets.KICK_CLIENT_SECRET }}
+          YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
+        run: |
+          for name in KICK_CLIENT_ID KICK_CLIENT_SECRET YOUTUBE_DATA_API_KEY; do
+            value="${!name}"
+            if [ -n "$value" ]; then
+              printf '%s' "$value" | npx wrangler secret put "$name" >/dev/null
+              echo "$name set"
+            else
+              echo "::warning::$name secret'ı yok"
+            fi
+          done
+
+      - name: Smoke test
+        run: |
+          URL="${{ steps.deploy.outputs.url }}"
+          test -n "$URL" || { echo "::warning::workers.dev adresi bulunamadı"; exit 0; }
+          sleep 5
+          curl -fsS "$URL/health"
+          curl -fsS "$URL/api/v1/push/unifiedpush/vapid-key" | jq -e '.result.publicKey | length > 80'
+          {
+            echo "### Anlık bildirim servisi yayında"
+            echo ""
+            echo "- Adres: \`$URL\`"
+            echo "- Android/F-Droid için: \`PUSH_API_BASE_URL = $URL\`"
+          } >> "$GITHUB_STEP_SUMMARY"

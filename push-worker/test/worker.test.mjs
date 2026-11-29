@@ -1,0 +1,155 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import worker, { isValidEndpoint, parseYoutubeFeed } from '../src/index.js';
+import { b64urlDecode, b64urlEncode, encrypt, generateVapidKeys, vapidAuthorization } from '../src/webpush.js';
+
+const enc = new TextEncoder();
+
+class MemoryKV {
+  constructor() { this.m = new Map(); this.writes = 0; }
+  async get(k, type) { const v = this.m.get(k); if (v === undefined) return null; return type === 'json' ? JSON.parse(v) : v; }
+  async put(k, v) { this.writes++; this.m.set(k, v); }
+  async delete(k) { this.m.delete(k); }
+  async list({ prefix }) { return { keys: [...this.m.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true }; }
+}
+
+async function hmac(key, data) {
+  const k = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return new Uint8Array(await crypto.subtle.sign('HMAC', k, data));
+}
+const cat = (...p) => { const o = new Uint8Array(p.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of p) { o.set(x, i); i += x.length; } return o; };
+async function expand(prk, info, len) { return (await hmac(prk, cat(info, new Uint8Array([1])))).slice(0, len); }
+
+/** Alıcı tarafı (RFC 8291) – test için. */
+async function decrypt(body, receiver, receiverPublic, auth) {
+  const salt = body.slice(0, 16), senderPub = body.slice(21, 86), ct = body.slice(86);
+  const sk = await crypto.subtle.importKey('raw', senderPub, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const secret = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: sk }, receiver.privateKey, 256));
+  const ikm = await expand(await hmac(auth, secret), cat(enc.encode('WebPush: info\0'), receiverPublic, senderPub), 32);
+  const prk = await hmac(salt, ikm);
+  const cek = await expand(prk, enc.encode('Content-Encoding: aes128gcm\0'), 16);
+  const nonce = await expand(prk, enc.encode('Content-Encoding: nonce\0'), 12);
+  const key = await crypto.subtle.importKey('raw', cek, { name: 'AES-GCM' }, false, ['decrypt']);
+  const padded = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce }, key, ct));
+  assert.equal(padded[padded.length - 1], 2);
+  return padded.slice(0, -1);
+}
+
+async function device() {
+  const keys = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const pub = new Uint8Array(await crypto.subtle.exportKey('raw', keys.publicKey));
+  const auth = crypto.getRandomValues(new Uint8Array(16));
+  return { keys, pub, auth, p256dh: b64urlEncode(pub), authB64: b64urlEncode(auth) };
+}
+
+test('encrypt → receiver can decrypt', async () => {
+  const d = await device();
+  const msg = enc.encode('{"title":"Şimdi Kick\'te canlı yayındayız!"}');
+  const body = await encrypt(msg, d.pub, d.auth);
+  assert.deepEqual(await decrypt(body, d.keys, d.pub, d.auth), msg);
+  assert.equal(new DataView(body.buffer).getUint32(16), 4096);
+});
+
+test('VAPID token is a valid ES256 JWT', async () => {
+  const v = await generateVapidKeys();
+  const h = await vapidAuthorization('https://push.example.net', 'mailto:x@y.z', 2000000000, v.privateJwk, v.publicKey);
+  const t = h.slice('vapid t='.length, h.indexOf(', k='));
+  const [a, b, s] = t.split('.');
+  const pub = await crypto.subtle.importKey('raw', b64urlDecode(v.publicKey), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+  assert.ok(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, pub, b64urlDecode(s), enc.encode(`${a}.${b}`)));
+  assert.equal(JSON.parse(new TextDecoder().decode(b64urlDecode(b))).aud, 'https://push.example.net');
+});
+
+test('endpoint validation', () => {
+  assert.ok(isValidEndpoint('https://up.example.org/up/abc?x=1'));
+  assert.ok(!isValidEndpoint('http://up.example.org/x'));
+  assert.ok(!isValidEndpoint('https://127.0.0.1/x'));
+  assert.ok(!isValidEndpoint('https://localhost/x'));
+  assert.ok(!isValidEndpoint('https://[::1]/x'));
+  assert.ok(!isValidEndpoint('https://u:p@a.b/x'));
+  assert.ok(!isValidEndpoint(undefined));
+});
+
+test('parse YouTube feed', () => {
+  const xml = '<feed><entry><yt:videoId>AAAAAAAAAAA</yt:videoId><title>Uzay &amp; Zaman</title></entry><entry><yt:videoId>BBBBBBBBBBB</yt:videoId><title>İkinci</title></entry></feed>';
+  assert.deepEqual(parseYoutubeFeed(xml), [{ id: 'AAAAAAAAAAA', title: 'Uzay & Zaman' }, { id: 'BBBBBBBBBBB', title: 'İkinci' }]);
+});
+
+function envWith(kv, extra = {}) {
+  return { PUSH_KV: kv, YOUTUBE_CHANNEL_ID: 'UCX', KICK_CHANNEL_SLUG: 'gelecekbilimde', VAPID_SUBJECT: 'mailto:info@gelecekbilimde.net', ...extra };
+}
+const req = (method, path, body) => new Request('https://w.example' + path, { method, body: body && JSON.stringify(body), headers: { 'content-type': 'application/json' } });
+
+test('subscribe / unsubscribe API and vapid key', async () => {
+  const kv = new MemoryKV(); const env = envWith(kv); const d = await device();
+  let r = await worker.fetch(req('GET', '/api/v1/push/unifiedpush/vapid-key'), env);
+  assert.equal(r.status, 200);
+  assert.equal(b64urlDecode((await r.json()).result.publicKey).length, 65);
+
+  r = await worker.fetch(req('POST', '/api/v1/push/unifiedpush', { endpoint: 'https://up.example.org/a', p256dh: d.p256dh, auth: d.authB64, topics: ['kick-canli-yayin', 'bilinmeyen'] }), env);
+  assert.equal(r.status, 200);
+  const keys = [...kv.m.keys()].filter((k) => k.startsWith('sub:'));
+  assert.equal(keys.length, 1);
+  assert.deepEqual(JSON.parse(kv.m.get(keys[0])).topics, ['kick-canli-yayin']);
+
+  const writes = kv.writes;
+  await worker.fetch(req('POST', '/api/v1/push/unifiedpush', { endpoint: 'https://up.example.org/a', p256dh: d.p256dh, auth: d.authB64, topics: ['kick-canli-yayin'] }), env);
+  assert.equal(kv.writes, writes, 'unchanged subscription must not be rewritten');
+
+  r = await worker.fetch(req('POST', '/api/v1/push/unifiedpush', { endpoint: 'https://127.0.0.1/a', p256dh: d.p256dh, auth: d.authB64, topics: ['kick-canli-yayin'] }), env);
+  assert.equal(r.status, 400);
+  r = await worker.fetch(req('POST', '/api/v1/push/unifiedpush', { endpoint: 'https://up.example.org/b', p256dh: 'xx', auth: d.authB64, topics: ['kick-canli-yayin'] }), env);
+  assert.equal(r.status, 400);
+
+  r = await worker.fetch(req('POST', '/api/v1/push/unifiedpush', { endpoint: 'https://up.example.org/a', p256dh: d.p256dh, auth: d.authB64, topics: [] }), env);
+  assert.equal([...kv.m.keys()].filter((k) => k.startsWith('sub:')).length, 0);
+  r = await worker.fetch(req('GET', '/internal/send'), env);
+  assert.equal(r.status, 404);
+  r = await worker.fetch(req('POST', '/internal/send', {}), env);
+  assert.equal(r.status, 403);
+});
+
+test('scheduled: new YouTube video and Kick live → encrypted pushes reach subscribers', async () => {
+  const kv = new MemoryKV(); const d = await device();
+  const env = envWith(kv, { KICK_CLIENT_ID: 'id', KICK_CLIENT_SECRET: 'secret' });
+  await worker.fetch(req('POST', '/api/v1/push/unifiedpush', { endpoint: 'https://up.example.org/a', p256dh: d.p256dh, auth: d.authB64, topics: ['youtube-yeni-video', 'kick-canli-yayin'] }), env);
+  await worker.fetch(req('POST', '/api/v1/push/unifiedpush', { endpoint: 'https://up.example.org/gone', p256dh: d.p256dh, auth: d.authB64, topics: ['youtube-yeni-video'] }), env);
+
+  let feed = '<feed><entry><yt:videoId>OLDOLDOLD01</yt:videoId><title>Eski</title></entry></feed>';
+  let kickLive = false;
+  const pushes = [];
+  globalThis.fetch = async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input.url;
+    if (url.startsWith('https://www.youtube.com/feeds')) return new Response(feed);
+    if (url.startsWith('https://id.kick.com')) return Response.json({ access_token: 'tok', expires_in: 3600 });
+    if (url.startsWith('https://api.kick.com')) return Response.json({ data: [{ slug: 'gelecekbilimde', stream_title: 'Kara delikler', stream: { is_live: kickLive, start_time: kickLive ? '2026-11-29T20:00:00Z' : null } }] });
+    if (url.startsWith('https://up.example.org/gone')) { pushes.push({ url, init }); return new Response('', { status: 410 }); }
+    if (url.startsWith('https://up.example.org/')) { pushes.push({ url, init }); return new Response('', { status: 201 }); }
+    throw new Error('unexpected fetch ' + url);
+  };
+  const run = async () => { const waits = []; await worker.scheduled({}, env, { waitUntil: (p) => waits.push(p) }); await Promise.all(waits); };
+
+  await run(); // ilk çalıştırma: mevcut durum kaydedilir, bildirim yok
+  assert.equal(pushes.length, 0);
+
+  feed = '<feed><entry><yt:videoId>NEWNEWNEW01</yt:videoId><title>Yeni bölüm</title></entry><entry><yt:videoId>OLDOLDOLD01</yt:videoId><title>Eski</title></entry></feed>';
+  kickLive = true;
+  await run();
+  const toA = pushes.filter((p) => p.url.endsWith('/a'));
+  assert.equal(toA.length, 2, 'one YouTube + one Kick push to subscriber A');
+  const messages = [];
+  for (const p of toA) {
+    assert.equal(p.init.headers['Content-Encoding'], 'aes128gcm');
+    assert.match(p.init.headers.Authorization, /^vapid t=.+, k=.+$/);
+    messages.push(JSON.parse(new TextDecoder().decode(await decrypt(new Uint8Array(p.init.body), d.keys, d.pub, d.auth))));
+  }
+  const byTopic = Object.fromEntries(messages.map((m) => [m.topic, m]));
+  assert.equal(byTopic['youtube-yeni-video'].message, 'Yeni bölüm');
+  assert.equal(byTopic['youtube-yeni-video'].url, 'https://www.youtube.com/watch?v=NEWNEWNEW01');
+  assert.equal(byTopic['kick-canli-yayin'].message, 'Kara delikler');
+  assert.equal([...kv.m.keys()].filter((k) => k.startsWith('sub:')).length, 1, '410 subscription removed');
+
+  pushes.length = 0;
+  await run(); // değişiklik yok → tekrar bildirim yok
+  assert.equal(pushes.length, 0);
+});

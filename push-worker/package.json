@@ -1,0 +1,10 @@
+{
+  "name": "gelecekbilimde-push",
+  "private": true,
+  "type": "module",
+  "description": "Gelecek Bilimde anlık bildirim servisi (Cloudflare Worker, UnifiedPush / Web Push)",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "deploy": "wrangler deploy"
+  }
+}
