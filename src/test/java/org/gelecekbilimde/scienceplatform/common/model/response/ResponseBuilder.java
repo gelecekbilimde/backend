@@ -14,7 +14,7 @@ public class ResponseBuilder {
 	public static <T> SuccessResponse<T> successOf(final T response) {
 		return SuccessResponse.<T>builder()
 			.isSuccess(true)
-			.content(response)
+			.result(response)
 			.build();
 	}
 

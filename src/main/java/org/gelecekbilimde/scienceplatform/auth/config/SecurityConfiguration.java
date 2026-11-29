@@ -49,6 +49,8 @@ class SecurityConfiguration {
 				.permitAll()
 				.requestMatchers("/api/v1/categories/summary")
 				.permitAll()
+				.requestMatchers(HttpMethod.GET, "/api/v1/feed", "/api/v1/feed/filters")
+				.permitAll()
 				.requestMatchers(HttpMethod.GET, "/api/v1/user/*/followers", "/api/v1/user/*/followings")
 				.permitAll()
 				.anyRequest()

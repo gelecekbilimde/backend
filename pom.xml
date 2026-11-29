@@ -52,6 +52,13 @@
       <artifactId>spring-cloud-starter-openfeign</artifactId>
       <version>${feing-core.version}</version>
     </dependency>
+
+    <!-- RSS/Atom akışlarını okumak için (bilim akışı modülü) -->
+    <dependency>
+      <groupId>com.rometools</groupId>
+      <artifactId>rome</artifactId>
+      <version>2.1.0</version>
+    </dependency>
     <dependency>
       <groupId>com.google.firebase</groupId>
       <artifactId>firebase-admin</artifactId>
