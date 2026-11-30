@@ -3,6 +3,7 @@ package org.gelecekbilimde.scienceplatform.feed.service;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.gelecekbilimde.scienceplatform.feed.model.entity.FeedItemEntity;
+import org.gelecekbilimde.scienceplatform.feed.model.enums.FeedCategory;
 import org.gelecekbilimde.scienceplatform.feed.model.entity.FeedSourceEntity;
 import org.gelecekbilimde.scienceplatform.feed.repository.FeedItemRepository;
 import org.gelecekbilimde.scienceplatform.feed.repository.FeedSourceRepository;
@@ -31,6 +32,7 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class FeedImportService {
 
+	private static final String ARXIV_SOURCE_NAME = "arXiv";
 	private static final String USER_AGENT = "GelecekBilimdeBot/1.0 (+https://www.gelecekbilimde.net)";
 	private static final int MAX_ERROR_LENGTH = 500;
 
@@ -87,16 +89,21 @@ public class FeedImportService {
 
 	private FeedItemEntity toEntity(FeedSourceEntity source, FeedParser.ParsedFeedItem item) {
 		Instant publishedAt = item.publishedAt() != null ? item.publishedAt() : Instant.now();
+		String summary = FeedCategorizer.cleanSummary(item.summary());
+		// arXiv'in kendi alan sınıflandırması anahtar kelimelerden daha güvenilir.
+		FeedCategory arxivCategory = ARXIV_SOURCE_NAME.equals(source.getName())
+			? feedCategorizer.fromArxivTerms(item.categoriesText())
+			: null;
 		return FeedItemEntity.builder()
 			.source(source)
 			.itemType(source.getItemType())
 			.title(item.title())
-			.summary(item.summary())
+			.summary(summary)
 			.url(item.url())
 			.imageUrl(item.imageUrl() != null && item.imageUrl().length() <= FeedParser.MAX_URL_LENGTH ? item.imageUrl() : null)
 			.language(source.getLanguage())
-			.category(feedCategorizer.categorize(
-				FeedCategorizer.join(item.title(), item.categoriesText(), item.summary()),
+			.category(arxivCategory != null ? arxivCategory : feedCategorizer.categorize(
+				FeedCategorizer.join(item.title(), item.categoriesText(), summary),
 				source.getDefaultCategory()
 			))
 			.publishedAt(LocalDateTime.ofInstant(publishedAt, ZoneOffset.UTC))
