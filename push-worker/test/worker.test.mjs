@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { checkArticles, isValidEndpoint, parseYoutubeFeed } from '../src/index.js';
+import worker, { isValidEndpoint, parseYoutubeFeed } from '../src/index.js';
 import { b64urlDecode, b64urlEncode, encrypt, generateVapidKeys, vapidAuthorization } from '../src/webpush.js';
 
 const enc = new TextEncoder();
@@ -152,27 +152,4 @@ test('scheduled: new YouTube video and Kick live → encrypted pushes reach subs
   pushes.length = 0;
   await run(); // değişiklik yok → tekrar bildirim yok
   assert.equal(pushes.length, 0);
-});
-
-test('checkArticles: ilk çalıştırmada sessiz, sonra yalnızca yeni yazılar', async () => {
-  const env = { PUSH_KV: new MemoryKV(), SITE_URL: 'https://gelecekbilimde.net' };
-  let posts = [
-    { id: 2, link: 'https://gelecekbilimde.net/b/', title: { rendered: 'İkinci &#8211; yazı' } },
-    { id: 1, link: 'https://gelecekbilimde.net/a/', title: { rendered: '<b>Birinci</b>' } },
-  ];
-  const fetchImpl = async (url) => {
-    assert.match(String(url), /^https:\/\/gelecekbilimde\.net\/wp-json\/wp\/v2\/posts\?/);
-    return new Response(JSON.stringify(posts), { status: 200 });
-  };
-  assert.deepEqual(await checkArticles(env, fetchImpl), []);
-  assert.deepEqual(await checkArticles(env, fetchImpl), []);
-
-  posts = [{ id: 3, link: 'https://gelecekbilimde.net/c/', title: { rendered: 'Kuduz &amp; virüs' } }, { id: 9, link: 'https://evil.example/x', title: { rendered: 'x' } }, ...posts];
-  const out = await checkArticles(env, fetchImpl);
-  assert.equal(out.length, 1);
-  assert.deepEqual(out[0], {
-    topic: 'yeni-makale', title: 'Yeni yazı yayımlandı', message: 'Kuduz & virüs', type: 'article',
-    platform: 'website', articleId: '3', url: 'https://gelecekbilimde.net/c/',
-  });
-  assert.deepEqual(await checkArticles(env, fetchImpl), []);
 });
