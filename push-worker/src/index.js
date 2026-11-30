@@ -9,7 +9,7 @@
 
 import { b64urlDecode, b64urlEncode, encrypt, generateVapidKeys, vapidAuthorization } from './webpush.js';
 
-const TOPICS = ['youtube-yeni-video', 'youtube-canli-yayin', 'kick-canli-yayin'];
+const TOPICS = ['youtube-yeni-video', 'youtube-canli-yayin', 'kick-canli-yayin', 'yeni-makale'];
 const BATCH_SIZE = 10;
 const KICK_RESTART_COOLDOWN_MS = 30 * 60 * 1000;
 const enc = new TextEncoder();
@@ -55,7 +55,7 @@ export default {
 
   async scheduled(event, env, ctx) {
     const notifications = [];
-    const results = await Promise.allSettled([checkYoutube(env), checkKick(env)]);
+    const results = await Promise.allSettled([checkYoutube(env), checkKick(env), checkArticles(env)]);
     for (const r of results) {
       if (r.status === 'fulfilled') notifications.push(...r.value);
       else console.error('check failed', r.reason);
@@ -228,6 +228,49 @@ function decodeXml(s) {
     .replace(/&#39;|&apos;/g, "'")
     .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
     .replace(/&amp;/g, '&');
+}
+
+// ---------------------------------------------------------------- yeni yazılar (gelecekbilimde.net)
+
+/**
+ * WordPress REST API'den son yazıları alır; daha önce görülmemiş yayımlanmış yazılar için
+ * "yeni-makale" bildirimi üretir. İlk çalıştırmada mevcut yazılar yalnızca kaydedilir.
+ */
+export async function checkArticles(env, fetchImpl = fetch) {
+  const site = (env.SITE_URL || 'https://gelecekbilimde.net').replace(/\/+$/, '');
+  const res = await fetchImpl(`${site}/wp-json/wp/v2/posts?per_page=10&status=publish&_fields=id,link,title,date_gmt`, {
+    headers: { 'user-agent': 'GelecekBilimdePush/1.0 (+https://www.gelecekbilimde.net)', accept: 'application/json' },
+  });
+  if (!res.ok) throw new Error(`WordPress HTTP ${res.status}`);
+  const posts = (await res.json())
+    .filter((p) => p && Number.isInteger(p.id) && typeof p.link === 'string' && p.link.startsWith(site))
+    .map((p) => ({ id: p.id, link: p.link, title: decodeXml(stripTags((p.title && p.title.rendered) || '')).trim() }));
+  if (posts.length === 0) return [];
+
+  const state = await env.PUSH_KV.get('state:articles', 'json');
+  if (!state) {
+    await env.PUSH_KV.put('state:articles', JSON.stringify({ seen: posts.map((p) => p.id) }));
+    return [];
+  }
+  const fresh = posts.filter((p) => !state.seen.includes(p.id));
+  if (fresh.length === 0) return [];
+  state.seen = [...state.seen, ...fresh.map((p) => p.id)].slice(-100);
+  await env.PUSH_KV.put('state:articles', JSON.stringify(state));
+
+  // Aynı anda çok yazı düşerse (ör. toplu yayın) en fazla 3 bildirim.
+  return fresh.slice(0, 3).reverse().map((p) => ({
+    topic: 'yeni-makale',
+    title: 'Yeni yazı yayımlandı',
+    message: p.title || 'Gelecek Bilimde',
+    type: 'article',
+    platform: 'website',
+    articleId: String(p.id),
+    url: p.link,
+  }));
+}
+
+function stripTags(html) {
+  return String(html).replace(/<[^>]*>/g, '');
 }
 
 async function checkYoutube(env) {
