@@ -7,6 +7,7 @@
 // - Ücretsiz planın işlem süresi sınırı için gönderimler 10'arlı gruplar halinde, kendine
 //   bağlı servis (SELF) üzerinden ayrı isteklerde yapılır.
 
+import { sendFcm } from './fcm.js';
 import { b64urlDecode, b64urlEncode, encrypt, generateVapidKeys, vapidAuthorization } from './webpush.js';
 
 const TOPICS = ['youtube-yeni-video', 'youtube-canli-yayin', 'kick-canli-yayin', 'yeni-makale'];
@@ -62,6 +63,8 @@ export default {
     }
     for (const notification of notifications) {
       ctx.waitUntil(broadcast(env, notification));
+      // Google Play sürümü: Firebase konusu (FIREBASE_SERVICE_ACCOUNT tanımlıysa).
+      ctx.waitUntil(sendFcm(env, notification).catch((e) => console.error('FCM failed', e && e.message)));
     }
   },
 };

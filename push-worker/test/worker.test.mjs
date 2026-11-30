@@ -154,6 +154,41 @@ test('scheduled: new YouTube video and Kick live → encrypted pushes reach subs
   assert.equal(pushes.length, 0);
 });
 
+test('FCM: hizmet hesabıyla belirteç alır ve konuya mesaj gönderir', async () => {
+  const { sendFcm } = await import('../src/fcm.js');
+  const { generateKeyPairSync } = await import('node:crypto');
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const env = {
+    PUSH_KV: new MemoryKV(),
+    FIREBASE_SERVICE_ACCOUNT: JSON.stringify({ project_id: 'gb-test', client_email: 'sa@gb-test.iam.gserviceaccount.com', private_key: pem, token_uri: 'https://oauth2.googleapis.com/token' }),
+  };
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url: String(url), init });
+    if (String(url).includes('oauth2')) return new Response(JSON.stringify({ access_token: 'tok', expires_in: 3600 }), { status: 200 });
+    return new Response('{}', { status: 200 });
+  };
+  const n = { topic: 'yeni-makale', title: 'Yeni yazı yayımlandı', message: 'Başlık', type: 'article', articleId: '3', url: 'https://gelecekbilimde.net/c/' };
+  assert.equal(await sendFcm(env, n, fetchImpl), true);
+  assert.equal(await sendFcm(env, n, fetchImpl), true);
+  assert.equal(calls.filter((c) => c.url.includes('oauth2')).length, 1, 'belirteç önbelleğe alınmalı');
+  const send = calls.find((c) => c.url.includes('fcm.googleapis.com/v1/projects/gb-test/messages:send'));
+  assert.equal(send.init.headers.authorization, 'Bearer tok');
+  const body = JSON.parse(send.init.body);
+  assert.equal(body.message.topic, 'yeni-makale');
+  assert.deepEqual(body.message.notification, { title: 'Yeni yazı yayımlandı', body: 'Başlık' });
+  assert.equal(body.message.data.url, 'https://gelecekbilimde.net/c/');
+  assert.equal(body.message.android.notification.channel_id, '1');
+  // JWT imzası doğrulanabilir mi?
+  const jwt = new URLSearchParams(calls[0].init.body).get('assertion');
+  const [h, c, sig] = jwt.split('.');
+  const { createVerify, createPublicKey } = await import('node:crypto');
+  const v = createVerify('RSA-SHA256'); v.update(`${h}.${c}`);
+  assert.equal(v.verify(createPublicKey(privateKey), Buffer.from(sig, 'base64url')), true);
+  assert.equal(await sendFcm({ PUSH_KV: new MemoryKV() }, n, fetchImpl), false);
+});
+
 test('checkArticles: ilk çalıştırmada sessiz, sonra yalnızca yeni yazılar', async () => {
   const env = { PUSH_KV: new MemoryKV(), SITE_URL: 'https://gelecekbilimde.net' };
   let posts = [
