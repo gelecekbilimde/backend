@@ -187,6 +187,8 @@ test('FCM: hizmet hesabıyla belirteç alır ve konuya mesaj gönderir', async (
   const v = createVerify('RSA-SHA256'); v.update(`${h}.${c}`);
   assert.equal(v.verify(createPublicKey(privateKey), Buffer.from(sig, 'base64url')), true);
   assert.equal(await sendFcm({ PUSH_KV: new MemoryKV() }, n, fetchImpl), false);
+});
+
 test('checkArticles: ilk çalıştırmada sessiz, sonra yalnızca yeni yazılar', async () => {
   const env = { PUSH_KV: new MemoryKV(), SITE_URL: 'https://gelecekbilimde.net' };
   let posts = [
