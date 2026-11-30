@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { isValidEndpoint, parseYoutubeFeed } from '../src/index.js';
+import worker, { checkArticles, isSiteLink, isValidEndpoint, parseYoutubeFeed } from '../src/index.js';
 import { b64urlDecode, b64urlEncode, encrypt, generateVapidKeys, vapidAuthorization } from '../src/webpush.js';
 
 const enc = new TextEncoder();
@@ -152,4 +152,46 @@ test('scheduled: new YouTube video and Kick live → encrypted pushes reach subs
   pushes.length = 0;
   await run(); // değişiklik yok → tekrar bildirim yok
   assert.equal(pushes.length, 0);
+});
+
+test('checkArticles: ilk çalıştırmada sessiz, sonra yalnızca yeni yazılar', async () => {
+  const env = { PUSH_KV: new MemoryKV(), SITE_URL: 'https://gelecekbilimde.net' };
+  let posts = [
+    { id: 2, link: 'https://gelecekbilimde.net/b/', title: { rendered: 'İkinci &#8211; yazı' } },
+    { id: 1, link: 'https://gelecekbilimde.net/a/', title: { rendered: '<b>Birinci</b>' } },
+  ];
+  const fetchImpl = async (url) => {
+    assert.match(String(url), /^https:\/\/gelecekbilimde\.net\/wp-json\/wp\/v2\/posts\?/);
+    return new Response(JSON.stringify(posts), { status: 200 });
+  };
+  assert.deepEqual(await checkArticles(env, fetchImpl), []);
+  assert.deepEqual(await checkArticles(env, fetchImpl), []);
+
+  posts = [{ id: 3, link: 'https://gelecekbilimde.net/c/', title: { rendered: 'Kuduz &amp; virüs' } }, { id: 9, link: 'https://evil.example/x', title: { rendered: 'x' } }, ...posts];
+  const out = await checkArticles(env, fetchImpl);
+  assert.equal(out.length, 1);
+  assert.deepEqual(out[0], {
+    topic: 'yeni-makale', title: 'Yeni yazı yayımlandı', message: 'Kuduz & virüs', type: 'article',
+    platform: 'website', articleId: '3', url: 'https://gelecekbilimde.net/c/',
+  });
+  assert.deepEqual(await checkArticles(env, fetchImpl), []);
+});
+
+test('isSiteLink: alan adı sınırını doğrular', () => {
+  const site = 'https://gelecekbilimde.net';
+  assert.equal(isSiteLink('https://gelecekbilimde.net/a/', site), true);
+  assert.equal(isSiteLink('https://gelecekbilimde.net.evil.example/x', site), false);
+  assert.equal(isSiteLink('http://gelecekbilimde.net/a/', site), false);
+  assert.equal(isSiteLink('not a url', site), false);
+});
+
+test('checkArticles: toplu yayında yazılar kaybolmaz (dakikada en fazla 3)', async () => {
+  const env = { PUSH_KV: new MemoryKV(), SITE_URL: 'https://gelecekbilimde.net' };
+  let posts = [{ id: 1, link: 'https://gelecekbilimde.net/1/', title: { rendered: '1' } }];
+  const fetchImpl = async () => new Response(JSON.stringify(posts), { status: 200 });
+  await checkArticles(env, fetchImpl);
+  posts = [5, 4, 3, 2, 1].map((id) => ({ id, link: `https://gelecekbilimde.net/${id}/`, title: { rendered: String(id) } }));
+  assert.deepEqual((await checkArticles(env, fetchImpl)).map((n) => n.articleId), ['2', '3', '4']);
+  assert.deepEqual((await checkArticles(env, fetchImpl)).map((n) => n.articleId), ['5']);
+  assert.deepEqual(await checkArticles(env, fetchImpl), []);
 });
