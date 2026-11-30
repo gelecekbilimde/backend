@@ -5,7 +5,8 @@ name: Push Worker
 #  - main'e merge / elle çalıştırma: Cloudflare'e yükle
 #
 # Gerekli secret: CLOUDFLARE_API_TOKEN ("Edit Cloudflare Workers" şablonu). Hesap kimliği wrangler.toml'da.
-# İsteğe bağlı secret'lar: KICK_CLIENT_ID, KICK_CLIENT_SECRET, YOUTUBE_DATA_API_KEY
+# İsteğe bağlı secret'lar: KICK_CLIENT_ID, KICK_CLIENT_SECRET, YOUTUBE_DATA_API_KEY,
+#   FIREBASE_SERVICE_ACCOUNT (Google Play sürümüne FCM bildirimi; Firebase hizmet hesabı JSON'u)
 
 on:
   pull_request:
@@ -80,8 +81,9 @@ jobs:
           KICK_CLIENT_ID: ${{ secrets.KICK_CLIENT_ID }}
           KICK_CLIENT_SECRET: ${{ secrets.KICK_CLIENT_SECRET }}
           YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
-          for name in KICK_CLIENT_ID KICK_CLIENT_SECRET YOUTUBE_DATA_API_KEY; do
+          for name in KICK_CLIENT_ID KICK_CLIENT_SECRET YOUTUBE_DATA_API_KEY FIREBASE_SERVICE_ACCOUNT; do
             value="${!name}"
             if [ -n "$value" ]; then
               printf '%s' "$value" | npx wrangler secret put "$name" >/dev/null
