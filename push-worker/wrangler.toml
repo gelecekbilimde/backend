@@ -23,7 +23,6 @@ service = "gelecekbilimde-push"
 [vars]
 YOUTUBE_CHANNEL_ID = "UC03cpKIZShIWoSBhfVE5bog"
 KICK_CHANNEL_SLUG = "gelecekbilimde"
-SITE_URL = "https://gelecekbilimde.net"
 VAPID_SUBJECT = "mailto:info@gelecekbilimde.net"
 
 # Gizli değerler (deploy iş akışı GitHub secret'larından yazar):
