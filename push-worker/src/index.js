@@ -243,22 +243,29 @@ export async function checkArticles(env, fetchImpl = fetch) {
   });
   if (!res.ok) throw new Error(`WordPress HTTP ${res.status}`);
   const posts = (await res.json())
-    .filter((p) => p && Number.isInteger(p.id) && typeof p.link === 'string' && p.link.startsWith(site))
+    .filter((p) => p && Number.isInteger(p.id) && typeof p.link === 'string' && isSiteLink(p.link, site))
     .map((p) => ({ id: p.id, link: p.link, title: decodeXml(stripTags((p.title && p.title.rendered) || '')).trim() }));
-  if (posts.length === 0) return [];
+  if (posts.length === 0) {
+    console.warn(`checkArticles: ${site} altında geçerli bağlantılı yazı yok (SITE_URL doğru mu?)`);
+    return [];
+  }
 
   const state = await env.PUSH_KV.get('state:articles', 'json');
   if (!state) {
     await env.PUSH_KV.put('state:articles', JSON.stringify({ seen: posts.map((p) => p.id) }));
     return [];
   }
-  const fresh = posts.filter((p) => !state.seen.includes(p.id));
+  // Eskiden yeniye; her çalıştırmada en fazla 3 bildirim. Kalanlar "görüldü" sayılmaz, sonraki
+  // dakikada gönderilir (toplu yayında hiçbir yazı kaybolmaz).
+  const fresh = posts.filter((p) => !state.seen.includes(p.id)).sort((a, b) => a.id - b.id);
   if (fresh.length === 0) return [];
-  state.seen = [...state.seen, ...fresh.map((p) => p.id)].slice(-100);
+  const batch = fresh.slice(0, MAX_ARTICLES_PER_RUN);
+  state.seen = [...state.seen, ...batch.map((p) => p.id)].slice(-100);
+  // Not: KV'de atomik güncelleme yok; zamanlanmış çalıştırmalar dakikada bir ve birkaç saniye
+  // sürdüğü için üst üste binmez (YouTube/Kick kontrolleri de aynı varsayımla çalışır).
   await env.PUSH_KV.put('state:articles', JSON.stringify(state));
 
-  // Aynı anda çok yazı düşerse (ör. toplu yayın) en fazla 3 bildirim.
-  return fresh.slice(0, 3).reverse().map((p) => ({
+  return batch.map((p) => ({
     topic: 'yeni-makale',
     title: 'Yeni yazı yayımlandı',
     message: p.title || 'Gelecek Bilimde',
@@ -267,6 +274,17 @@ export async function checkArticles(env, fetchImpl = fetch) {
     articleId: String(p.id),
     url: p.link,
   }));
+}
+
+const MAX_ARTICLES_PER_RUN = 3;
+
+/** Bağlantı SITE_URL ile aynı köke (protokol + alan adı) mı ait? Alt dize kontrolü yetmez. */
+export function isSiteLink(link, site) {
+  try {
+    return new URL(link).origin === new URL(site).origin;
+  } catch {
+    return false;
+  }
 }
 
 function stripTags(html) {
