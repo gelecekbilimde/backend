@@ -290,3 +290,21 @@ test('SentLog: anahtar bir kez alınır, eski kayıtlar 30 günde silinir', asyn
   data.set('sent', { ...data.get('sent'), a: Date.now() - 31 * 24 * 60 * 60 * 1000 });
   assert.deepEqual(await claim(['a']), ['a']);
 });
+
+test('FCM: aynı olay aynı daraltma anahtarını taşır (Android tag/collapse_key, iOS apns-collapse-id)', async () => {
+  const { fcmMessage, collapseId } = await import('../src/fcm.js');
+  const n = { topic: 'youtube-canli-yayin', title: 'Şimdi canlı yayındayız!', message: 'Evren Hiç Bu Kadar Yakın Olmamıştı!', url: 'https://www.youtube.com/watch?v=LIVELIVE001' };
+  const a = fcmMessage(n, 'youtube-canli-yayin|LIVELIVE001').message;
+  const b = fcmMessage({ ...n }, 'youtube-canli-yayin|LIVELIVE001').message;
+  const other = fcmMessage(n, 'youtube-canli-yayin|BASKAYAYIN1').message;
+  const id = a.apns.headers['apns-collapse-id'];
+  assert.match(id, /^gb-[0-9a-f]{16}$/);
+  assert.ok(new TextEncoder().encode(id).length <= 64, 'apns-collapse-id en fazla 64 bayt');
+  assert.equal(a.android.notification.tag, id);
+  assert.equal(a.android.collapse_key, id);
+  assert.equal(b.apns.headers['apns-collapse-id'], id);
+  assert.notEqual(other.apns.headers['apns-collapse-id'], id);
+  assert.equal(collapseId('x'.repeat(5000)).length, 19);
+  assert.equal(a.android.notification.channel_id, '1');
+  assert.equal(fcmMessage(n).message.apns, undefined, 'anahtar yoksa eski biçim');
+});

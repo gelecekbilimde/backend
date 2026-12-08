@@ -46,28 +46,46 @@ export async function accessToken(env, sa, fetchImpl = fetch, now = Math.floor(D
   return data.access_token;
 }
 
-/** Uygulamanın konusuna FCM mesajı; Android bildirim kanalı "1" (NotificationDisplay ile aynı). */
-export function fcmMessage(notification) {
+/**
+ * Uygulamanın konusuna FCM mesajı; Android bildirim kanalı "1" (NotificationDisplay ile aynı).
+ * `collapseKey` (aynı olay → aynı anahtar) verilirse aynı olayın tekrarı telefonda yeni bildirim açmaz,
+ * öncekinin yerine geçer: Android'de `tag` (+ çevrim dışıyken bekleyenler için `collapse_key`),
+ * iOS'ta `apns-collapse-id`. Bildirimi uygulama değil sistem gösterdiğinde (arka plan, iOS, eski
+ * Android sürümleri) tekrarlara karşı son güvence budur.
+ */
+export function fcmMessage(notification, collapseKey) {
   const data = {};
   for (const [k, v] of Object.entries(notification)) if (v !== undefined && v !== null) data[k] = String(v);
-  return {
-    message: {
-      topic: notification.topic,
-      notification: { title: notification.title, body: notification.message },
-      data,
-      android: { priority: 'high', ttl: '86400s', notification: { channel_id: '1' } },
-    },
+  const message = {
+    topic: notification.topic,
+    notification: { title: notification.title, body: notification.message },
+    data,
+    android: { priority: 'high', ttl: '86400s', notification: { channel_id: '1' } },
   };
+  if (collapseKey) {
+    const id = collapseId(collapseKey);
+    message.android.collapse_key = id;
+    message.android.notification.tag = id;
+    message.apns = { headers: { 'apns-collapse-id': id } };
+  }
+  return { message };
 }
 
-export async function sendFcm(env, notification, fetchImpl = fetch) {
+/** apns-collapse-id en fazla 64 bayt: anahtarın kısa, sabit özeti (FNV-1a, 64 bit). */
+export function collapseId(key) {
+  let h = 0xcbf29ce484222325n;
+  for (const byte of enc.encode(key)) h = BigInt.asUintN(64, (h ^ BigInt(byte)) * 0x100000001b3n);
+  return `gb-${h.toString(16).padStart(16, '0')}`;
+}
+
+export async function sendFcm(env, notification, fetchImpl = fetch, collapseKey = undefined) {
   const sa = serviceAccount(env);
   if (!sa) return false;
   const token = await accessToken(env, sa, fetchImpl);
   const res = await fetchImpl(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
     method: 'POST',
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-    body: JSON.stringify(fcmMessage(notification)),
+    body: JSON.stringify(fcmMessage(notification, collapseKey)),
   });
   if (!res.ok) throw new Error(`FCM HTTP ${res.status}: ${await res.text()}`);
   console.log(`FCM sent "${notification.title}" to topic ${notification.topic}`);

@@ -8,7 +8,7 @@
 //   bağlı servis (SELF) üzerinden ayrı isteklerde yapılır.
 
 import { sendFcm } from './fcm.js';
-import { claimFresh } from './sentlog.js';
+import { claimFresh, dedupeKey } from './sentlog.js';
 import { b64urlDecode, b64urlEncode, encrypt, generateVapidKeys, vapidAuthorization } from './webpush.js';
 
 export { SentLog } from './sentlog.js';
@@ -65,10 +65,11 @@ export default {
       else console.error('check failed', r.reason);
     }
     // Aynı olay daha önce gönderildiyse (KV'nin gecikmeli tutarlılığı yüzünden tekrar algılandıysa) atla.
-    for (const { eventId, ...notification } of await claimFresh(env, notifications)) {
+    for (const original of await claimFresh(env, notifications)) {
+      const { eventId, ...notification } = original;
       ctx.waitUntil(broadcast(env, notification));
       // Google Play sürümü: Firebase konusu (FIREBASE_SERVICE_ACCOUNT tanımlıysa).
-      ctx.waitUntil(sendFcm(env, notification).catch((e) => console.error('FCM failed', e && e.message)));
+      ctx.waitUntil(sendFcm(env, notification, fetch, dedupeKey(original)).catch((e) => console.error('FCM failed', e && e.message)));
     }
   },
 };
