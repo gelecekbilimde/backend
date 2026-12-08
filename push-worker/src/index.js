@@ -59,11 +59,13 @@ export default {
 
   async scheduled(event, env, ctx) {
     const notifications = [];
+    const names = ['youtube', 'kick', 'articles'];
     const results = await Promise.allSettled([checkYoutube(env), checkKick(env), checkArticles(env)]);
-    for (const r of results) {
+    results.forEach((r, i) => {
       if (r.status === 'fulfilled') notifications.push(...r.value);
-      else console.error('check failed', r.reason);
-    }
+      // Hata iletisi de yazılsın (yalnızca yığın izi panelde neyin bozulduğunu söylemiyordu).
+      else console.error(`check ${names[i]} failed: ${(r.reason && r.reason.message) || r.reason}`);
+    });
     // Aynı olay daha önce gönderildiyse (KV'nin gecikmeli tutarlılığı yüzünden tekrar algılandıysa) atla.
     for (const original of await claimFresh(env, notifications)) {
       const { eventId, ...notification } = original;
@@ -95,10 +97,35 @@ async function subscribe(request, env) {
   } catch {
     return bad('invalid p256dh or auth key');
   }
-  const value = JSON.stringify({ endpoint, p256dh, auth, topics });
-  // Uygulama her açılışta kaydını tazeler; değişmediyse yazma (KV ücretsiz yazma kotası).
+  const installation = isValidInstallation(body.installation) ? body.installation : undefined;
+  // `refreshed`: gün. Uygulama her açılışta kaydını tazeler; KV'ye günde en çok bir kez yazılır (ücretsiz kota).
+  const value = JSON.stringify({ endpoint, p256dh, auth, topics, installation, refreshed: today() });
   if ((await env.PUSH_KV.get(key)) !== value) await env.PUSH_KV.put(key, value);
+  if (installation) {
+    // Aynı kurulumun eski uç noktası (yeniden kayıt, dağıtıcı değişimi) silinir: cihaz başına tek kayıt.
+    const instKey = `inst:${installation}`;
+    const previous = await env.PUSH_KV.get(instKey);
+    if (previous && previous !== key) await env.PUSH_KV.delete(previous);
+    if (previous !== key) await env.PUSH_KV.put(instKey, key);
+  }
   return ok();
+}
+
+/** Uygulamanın rastgele kurulum kimliği (UUID); başka bir şey kabul edilmez. */
+export function isValidInstallation(id) {
+  return typeof id === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(id);
+}
+
+/** Bu kadar gün tazelenmeyen kayıt silinir: kaldırılmış/yeniden kurulmuş uygulamaların artıkları. */
+export const STALE_DAYS = 30;
+
+function today(now = Date.now()) {
+  return new Date(now).toISOString().slice(0, 10);
+}
+
+export function isStale(sub, now = Date.now()) {
+  if (!sub.refreshed) return false;
+  return now - Date.parse(sub.refreshed) > STALE_DAYS * 24 * 60 * 60 * 1000;
 }
 
 export function isValidEndpoint(endpoint) {
@@ -122,13 +149,25 @@ async function subKey(endpoint) {
   return 'sub:' + b64urlEncode(digest);
 }
 
-async function listSubscriptions(env, topic) {
+export async function listSubscriptions(env, topic) {
   const subs = [];
   let cursor;
   do {
     const page = await env.PUSH_KV.list({ prefix: 'sub:', cursor });
     const values = await Promise.all(page.keys.map((k) => env.PUSH_KV.get(k.name, 'json')));
-    for (const v of values) if (v && v.topics.includes(topic)) subs.push(v);
+    for (const [i, v] of values.entries()) {
+      if (!v) continue;
+      if (isStale(v)) {
+        await env.PUSH_KV.delete(page.keys[i].name);
+        continue;
+      }
+      if (!v.refreshed) {
+        // Eski biçimdeki kayıt: bugünden saymaya başla; uygulama tazelemezse 30 gün sonra silinir.
+        v.refreshed = today();
+        await env.PUSH_KV.put(page.keys[i].name, JSON.stringify(v));
+      }
+      if (v.topics.includes(topic)) subs.push(v);
+    }
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
   return subs;
@@ -300,12 +339,7 @@ function stripTags(html) {
 }
 
 async function checkYoutube(env) {
-  const channel = env.YOUTUBE_CHANNEL_ID;
-  const res = await fetch(`https://www.youtube.com/feeds/videos.xml?channel_id=${channel}`, {
-    headers: { 'user-agent': 'GelecekBilimdePush/1.0 (+https://www.gelecekbilimde.net)' },
-  });
-  if (!res.ok) throw new Error(`YouTube RSS HTTP ${res.status}`);
-  const entries = parseYoutubeFeed(await res.text());
+  const entries = await youtubeEntries(env);
   if (entries.length === 0) return [];
 
   const state = (await env.PUSH_KV.get('state:youtube', 'json')) || null;
@@ -345,6 +379,36 @@ async function checkYoutube(env) {
   state.live = state.live.slice(-20);
   await env.PUSH_KV.put('state:youtube', JSON.stringify(state));
   return notifications;
+}
+
+/**
+ * Kanalın son videoları. Önce RSS; RSS hata verirse (Cloudflare'den sık sık 404/5xx dönüyor) YouTube Data
+ * API'deki yüklemeler listesi (1 birim/istek; dakikada bir ≈ 1.440/gün, kota 10.000).
+ */
+async function youtubeEntries(env) {
+  const channel = env.YOUTUBE_CHANNEL_ID;
+  let rssError;
+  try {
+    const res = await fetch(`https://www.youtube.com/feeds/videos.xml?channel_id=${channel}`, {
+      headers: { 'user-agent': 'GelecekBilimdePush/1.0 (+https://www.gelecekbilimde.net)' },
+    });
+    if (!res.ok) throw new Error(`YouTube RSS HTTP ${res.status}`);
+    return parseYoutubeFeed(await res.text());
+  } catch (error) {
+    rssError = error;
+  }
+  if (!env.YOUTUBE_DATA_API_KEY || !/^UC/.test(channel || '')) throw rssError;
+  const u = new URL('https://www.googleapis.com/youtube/v3/playlistItems');
+  u.searchParams.set('part', 'snippet');
+  u.searchParams.set('playlistId', 'UU' + channel.slice(2));
+  u.searchParams.set('maxResults', '15');
+  u.searchParams.set('key', env.YOUTUBE_DATA_API_KEY);
+  const res = await fetch(u);
+  if (!res.ok) throw new Error(`${rssError.message}; YouTube API uploads HTTP ${res.status}`);
+  const data = await res.json();
+  return (data.items || [])
+    .map((item) => ({ id: item.snippet && item.snippet.resourceId && item.snippet.resourceId.videoId, title: item.snippet && item.snippet.title }))
+    .filter((e) => e.id);
 }
 
 async function youtubeDetails(env, ids) {

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { SentLog, checkArticles, isSiteLink, isValidEndpoint, parseYoutubeFeed } from '../src/index.js';
+import worker, { SentLog, checkArticles, isSiteLink, isStale, listSubscriptions, isValidEndpoint, isValidInstallation, parseYoutubeFeed } from '../src/index.js';
 import { b64urlDecode, b64urlEncode, encrypt, generateVapidKeys, vapidAuthorization } from '../src/webpush.js';
 
 const enc = new TextEncoder();
@@ -307,4 +307,69 @@ test('FCM: aynı olay aynı daraltma anahtarını taşır (Android tag/collapse_
   assert.equal(collapseId('x'.repeat(5000)).length, 19);
   assert.equal(a.android.notification.channel_id, '1');
   assert.equal(fcmMessage(n).message.apns, undefined, 'anahtar yoksa eski biçim');
+});
+
+// ---------------------------------------------------------------- cihaz başına tek kayıt (9 Aralık 2026)
+
+test('aynı kurulumun yeni uç noktası eskisini siler: cihaz başına tek kayıt', async () => {
+  const kv = new MemoryKV(); const env = envWith(kv);
+  const d = await device();
+  const reg = (endpoint, installation) => worker.fetch(req('POST', '/api/v1/push/unifiedpush', { endpoint, p256dh: d.p256dh, auth: d.authB64, topics: ['youtube-yeni-video'], installation }), env);
+  for (let i = 0; i < 5; i++) assert.equal((await reg(`https://up.example.org/barıs-${i}`, '0b8e6a52-1c1f-4f3e-9a51-6d2a1f0c9e11')).status, 200);
+  await reg('https://up.example.org/baska-cihaz', '7c0d1e2f-3a4b-4c5d-8e9f-0a1b2c3d4e5f');
+  await reg('https://up.example.org/eski-surum'); // kurulum kimliği göndermeyen eski uygulama
+  const subs = [...kv.m.keys()].filter((k) => k.startsWith('sub:'));
+  assert.equal(subs.length, 3, 'beş kayıttan yalnızca sonuncusu kalmalı');
+  const endpoints = subs.map((k) => JSON.parse(kv.m.get(k)).endpoint).sort();
+  assert.deepEqual(endpoints, ['https://up.example.org/barıs-4', 'https://up.example.org/baska-cihaz', 'https://up.example.org/eski-surum']);
+  // Aynı uç noktayla aynı gün tekrar kayıt KV'ye yazmaz.
+  const before = kv.writes; await reg('https://up.example.org/barıs-4', '0b8e6a52-1c1f-4f3e-9a51-6d2a1f0c9e11');
+  assert.equal(kv.writes, before);
+});
+
+test('30 gün tazelenmeyen kayıt gönderimde silinir; eski biçimdeki kayda tarih verilir', async () => {
+  const kv = new MemoryKV(); const d = await device();
+  const sub = (endpoint, extra) => JSON.stringify({ endpoint, p256dh: d.p256dh, auth: d.authB64, topics: ['yeni-makale'], ...extra });
+  kv.m.set('sub:eski', sub('https://up.example.org/eski', { refreshed: '2026-10-01' }));
+  kv.m.set('sub:taze', sub('https://up.example.org/taze', { refreshed: new Date().toISOString().slice(0, 10) }));
+  kv.m.set('sub:tarihsiz', sub('https://up.example.org/tarihsiz'));
+  const subs = await listSubscriptions(envWith(kv), 'yeni-makale');
+  assert.deepEqual(subs.map((x) => x.endpoint).sort(), ['https://up.example.org/tarihsiz', 'https://up.example.org/taze']);
+  assert.equal(kv.m.has('sub:eski'), false, '30 günden eski kayıt silinmeli');
+  assert.ok(JSON.parse(kv.m.get('sub:tarihsiz')).refreshed, 'tarihsiz kayda bugünün tarihi yazılmalı');
+  assert.equal(isStale({ refreshed: '2026-10-01' }, Date.parse('2026-12-09')), true);
+  assert.equal(isStale({ refreshed: '2026-12-01' }, Date.parse('2026-12-09')), false);
+  assert.equal(isStale({}), false, 'tarihsiz kayıt hemen silinmez');
+  assert.equal(isValidInstallation('0b8e6a52-1c1f-4f3e-9a51-6d2a1f0c9e11'), true);
+  assert.equal(isValidInstallation('../sub:x'), false);
+  assert.equal(isValidInstallation(42), false);
+});
+
+test('YouTube RSS hata verince Data API yükleme listesine düşer (başlıkla bildirir)', async () => {
+  const kv = new MemoryKV(); const d = await device();
+  const env = envWith(kv, { YOUTUBE_DATA_API_KEY: 'key', YOUTUBE_CHANNEL_ID: 'UC03cpKIZShIWoSBhfVE5bog' });
+  await worker.fetch(req('POST', '/api/v1/push/unifiedpush', { endpoint: 'https://up.example.org/a', p256dh: d.p256dh, auth: d.authB64, topics: ['youtube-yeni-video'] }), env);
+  kv.m.set('state:youtube', JSON.stringify({ seen: ['OLDOLDOLD01'], pending: [], live: [] }));
+  const pushes = []; const apiCalls = [];
+  globalThis.fetch = async (input) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url.startsWith('https://www.youtube.com/feeds')) return new Response('', { status: 404 });
+    if (url.startsWith('https://www.googleapis.com/youtube/v3/playlistItems')) {
+      apiCalls.push(url);
+      return Response.json({ items: [
+        { snippet: { title: 'Kara Delikler Nasıl Ölür?', resourceId: { videoId: 'NEWNEWNEW01' } } },
+        { snippet: { title: 'Eski', resourceId: { videoId: 'OLDOLDOLD01' } } },
+      ] });
+    }
+    if (url.startsWith('https://www.googleapis.com/youtube/v3/videos')) {
+      return Response.json({ items: [{ id: 'NEWNEWNEW01', snippet: { title: 'Kara Delikler Nasıl Ölür?', liveBroadcastContent: 'none' } }] });
+    }
+    if (url.startsWith('https://up.example.org/')) { pushes.push(url); return new Response('', { status: 201 }); }
+    return new Response('', { status: 500 });
+  };
+  const waits = []; await worker.scheduled({}, env, { waitUntil: (p) => waits.push(p) }); await Promise.all(waits);
+  assert.equal(apiCalls.length, 1);
+  assert.match(apiCalls[0], /playlistId=UU03cpKIZShIWoSBhfVE5bog/);
+  assert.equal(pushes.length, 1, 'yeni video RSS düşse de bildirilmeli');
+  assert.ok(JSON.parse(kv.m.get('state:youtube')).seen.includes('NEWNEWNEW01'));
 });
