@@ -29,3 +29,18 @@ VAPID_SUBJECT = "mailto:info@gelecekbilimde.net"
 # Gizli değerler (deploy iş akışı GitHub secret'larından yazar):
 #   KICK_CLIENT_ID, KICK_CLIENT_SECRET  → Kick canlı yayın bildirimi
 #   YOUTUBE_DATA_API_KEY                → YouTube canlı yayın / prömiyer ayrımı (yoksa her yeni video "yeni video" sayılır)
+
+# Gönderilen bildirimlerin tutarlı kaydı (src/sentlog.js): KV'nin gecikmeli tutarlılığı yüzünden
+# aynı bildirimin tekrar gönderilmesini önler. SQLite tabanlı Durable Object ücretsiz planda var.
+[[durable_objects.bindings]]
+name = "SENT_LOG"
+class_name = "SentLog"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SentLog"]
+
+# Günlükler panelde saklansın (Workers & Pages → gelecekbilimde-push → Observability): FCM/Web Push
+# hataları sonradan da görülebilsin.
+[observability]
+enabled = true

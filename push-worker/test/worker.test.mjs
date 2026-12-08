@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { checkArticles, isSiteLink, isValidEndpoint, parseYoutubeFeed } from '../src/index.js';
+import worker, { SentLog, checkArticles, isSiteLink, isValidEndpoint, parseYoutubeFeed } from '../src/index.js';
 import { b64urlDecode, b64urlEncode, encrypt, generateVapidKeys, vapidAuthorization } from '../src/webpush.js';
 
 const enc = new TextEncoder();
@@ -229,4 +229,64 @@ test('checkArticles: toplu yayında yazılar kaybolmaz (dakikada en fazla 3)', a
   assert.deepEqual((await checkArticles(env, fetchImpl)).map((n) => n.articleId), ['2', '3', '4']);
   assert.deepEqual((await checkArticles(env, fetchImpl)).map((n) => n.articleId), ['5']);
   assert.deepEqual(await checkArticles(env, fetchImpl), []);
+});
+
+// ---------------------------------------------------------------- tekrar gönderim (8 Aralık 2026)
+
+/** KV'nin gecikmeli tutarlılığı: ilk yazılan durum, sonraki yazılara rağmen okunmaya devam eder (eski önbellek). */
+class StaleKV extends MemoryKV {
+  constructor(staleKey) { super(); this.staleKey = staleKey; this.frozen = undefined; }
+  async get(k, type) {
+    if (k === this.staleKey && this.frozen !== undefined) return type === 'json' ? JSON.parse(this.frozen) : this.frozen;
+    return super.get(k, type);
+  }
+  async put(k, v) { if (k === this.staleKey && this.frozen === undefined) this.frozen = v; return super.put(k, v); }
+}
+
+/** Testte Durable Object: SentLog sınıfının kendisi, bellekte depolamayla. */
+function memorySentLog() {
+  const data = new Map();
+  const log = new SentLog({ storage: { get: async (k) => data.get(k), put: async (k, v) => { data.set(k, structuredClone(v)); } } });
+  return { idFromName: (name) => name, get: () => ({ fetch: (url, init) => log.fetch(new Request(url, init)) }) };
+}
+
+async function liveStreamPushes(extraEnv) {
+  const kv = new StaleKV('state:youtube'); const d = await device();
+  const env = envWith(kv, { YOUTUBE_DATA_API_KEY: 'key', ...extraEnv });
+  await worker.fetch(req('POST', '/api/v1/push/unifiedpush', { endpoint: 'https://up.example.org/a', p256dh: d.p256dh, auth: d.authB64, topics: ['youtube-canli-yayin'] }), env);
+  let feed = '<feed><entry><yt:videoId>OLDOLDOLD01</yt:videoId><title>Eski</title></entry></feed>';
+  const pushes = [];
+  globalThis.fetch = async (input, init = {}) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url.startsWith('https://www.youtube.com/feeds')) return new Response(feed);
+    if (url.startsWith('https://www.googleapis.com/youtube/v3/videos')) {
+      return Response.json({ items: [{ id: 'LIVELIVE001', snippet: { title: 'Evren Hiç Bu Kadar Yakın Olmamıştı!', liveBroadcastContent: 'live' }, liveStreamingDetails: {} }] });
+    }
+    if (url.startsWith('https://up.example.org/')) { pushes.push(url); return new Response('', { status: 201 }); }
+    if (url.includes('kick.com') || url.includes('/wp-json/')) return new Response('', { status: 500 });
+    throw new Error('unexpected fetch ' + url);
+  };
+  const run = async () => { const waits = []; await worker.scheduled({}, env, { waitUntil: (p) => waits.push(p) }); await Promise.all(waits); };
+  await run(); // ilk çalıştırma: durum kaydedilir (ve KV bunu "önbellekte" tutar)
+  feed = '<feed><entry><yt:videoId>LIVELIVE001</yt:videoId><title>Canlı</title></entry><entry><yt:videoId>OLDOLDOLD01</yt:videoId><title>Eski</title></entry></feed>';
+  for (let i = 0; i < 5; i++) await run(); // yayın sürerken 5 dakika
+  return pushes.length;
+}
+
+test('KV eski durumu okusa da canlı yayın bildirimi bir kez gider (SentLog)', async () => {
+  assert.equal(await liveStreamPushes({ SENT_LOG: memorySentLog() }), 1);
+});
+
+test('SentLog olmadan eski KV durumu bildirimi tekrarlatır (hatanın kendisi)', async () => {
+  assert.ok(await liveStreamPushes({}) > 1);
+});
+
+test('SentLog: anahtar bir kez alınır, eski kayıtlar 30 günde silinir', async () => {
+  const data = new Map();
+  const log = new SentLog({ storage: { get: async (k) => data.get(k), put: async (k, v) => { data.set(k, structuredClone(v)); } } });
+  const claim = async (keys) => (await (await log.fetch(new Request('https://s/claim', { method: 'POST', body: JSON.stringify({ keys }) }))).json()).fresh;
+  assert.deepEqual(await claim(['a', 'b']), ['a', 'b']);
+  assert.deepEqual(await claim(['a', 'c', 'c']), ['c']);
+  data.set('sent', { ...data.get('sent'), a: Date.now() - 31 * 24 * 60 * 60 * 1000 });
+  assert.deepEqual(await claim(['a']), ['a']);
 });
