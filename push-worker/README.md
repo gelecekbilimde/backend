@@ -5,6 +5,8 @@ F-Droid (Google'sız) uygulamasına **anlık** bildirim gönderen küçük bir C
 - Uygulama, UnifiedPush dağıtıcısından (Sunup, ntfy, NextPush…) aldığı uç noktayı `POST /api/v1/push/unifiedpush` ile kaydeder (backend'deki API ile aynı biçim; `DELETE` ile siler, `GET /api/v1/push/unifiedpush/vapid-key` VAPID anahtarını verir).
 - Her dakika YouTube kanal akışını ve Kick kanalını kontrol eder; yeni video, YouTube canlı yayını veya Kick yayını başladığında abonelere şifreli Web Push (RFC 8291 + VAPID) gönderir.
 - VAPID anahtarı ilk ihtiyaçta üretilip KV'de saklanır.
+- Gönderilen bildirimler bir Durable Object'te (`SentLog`) kaydedilir: KV anında tutarlı olmadığı için aynı olay iki kez algılansa da bildirim bir kez gider.
+- Günlükler Cloudflare panelinde saklanır: Workers & Pages → gelecekbilimde-push → Observability (FCM / Web Push hataları burada görünür).
 
 ## Yayına alma
 

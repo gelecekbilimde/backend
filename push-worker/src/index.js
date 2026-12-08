@@ -8,7 +8,10 @@
 //   bağlı servis (SELF) üzerinden ayrı isteklerde yapılır.
 
 import { sendFcm } from './fcm.js';
+import { claimFresh } from './sentlog.js';
 import { b64urlDecode, b64urlEncode, encrypt, generateVapidKeys, vapidAuthorization } from './webpush.js';
+
+export { SentLog } from './sentlog.js';
 
 const TOPICS = ['youtube-yeni-video', 'youtube-canli-yayin', 'kick-canli-yayin', 'yeni-makale'];
 const BATCH_SIZE = 10;
@@ -61,7 +64,8 @@ export default {
       if (r.status === 'fulfilled') notifications.push(...r.value);
       else console.error('check failed', r.reason);
     }
-    for (const notification of notifications) {
+    // Aynı olay daha önce gönderildiyse (KV'nin gecikmeli tutarlılığı yüzünden tekrar algılandıysa) atla.
+    for (const { eventId, ...notification } of await claimFresh(env, notifications)) {
       ctx.waitUntil(broadcast(env, notification));
       // Google Play sürümü: Firebase konusu (FIREBASE_SERVICE_ACCOUNT tanımlıysa).
       ctx.waitUntil(sendFcm(env, notification).catch((e) => console.error('FCM failed', e && e.message)));
@@ -367,7 +371,7 @@ async function youtubeDetails(env, ids) {
 }
 
 function youtubeNotification(topic, title, message, id, type) {
-  return { topic, title, message, type, platform: 'youtube', url: `https://www.youtube.com/watch?v=${id}` };
+  return { topic, title, message, type, platform: 'youtube', url: `https://www.youtube.com/watch?v=${id}`, eventId: id };
 }
 
 // ---------------------------------------------------------------- Kick
@@ -427,6 +431,8 @@ async function checkKick(env) {
         type: 'kick-live',
         platform: 'kick',
         url: `https://kick.com/${slug}`,
+        // Yayın başlangıç zamanı yoksa saat dilimi: aynı yayın tekrar bildirilmez, sonraki yayınlar engellenmez.
+        eventId: stream.start_time || new Date().toISOString().slice(0, 13),
       });
       state.lastNotifiedAt = Date.now();
     }
