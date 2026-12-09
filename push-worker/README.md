@@ -27,3 +27,20 @@ Hesap: bilimdegelecek@gmail.com (kimlik `wrangler.toml` içinde). Servis adresi:
 ```bash
 cd push-worker && npm test
 ```
+
+## Test sunucusu
+
+Geliştirmeler canlıya çıkmadan önce test sunucusunda denenir:
+
+| | Canlı | Test |
+|---|---|---|
+| Worker | `gelecekbilimde-push` | `gelecekbilimde-push-test` |
+| Yayınlandığı dal | `main` | `test` |
+| KV / SentLog | kendi | ayrı (canlı kayıtlara dokunmaz) |
+| FCM konuları | `youtube-yeni-video` … | `test-youtube-yeni-video` … |
+| Uygulama | Play / F-Droid sürümü | test sürümü (GB Test, debug) |
+
+Test sunucusu aynı Firebase projesini kullanır ama yalnızca `test-` önekli konulara gönderir; önek
+tanımlı değilse FCM'i hiç denemez. Akış: değişiklik `test` dalına gider ve test telefonlarında denenir,
+hazır olunca `main`'e alınır ve canlıya çıkar.
+

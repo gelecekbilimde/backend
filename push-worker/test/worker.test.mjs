@@ -373,3 +373,24 @@ test('YouTube RSS hata verince Data API yükleme listesine düşer (başlıkla b
   assert.equal(pushes.length, 1, 'yeni video RSS düşse de bildirilmeli');
   assert.ok(JSON.parse(kv.m.get('state:youtube')).seen.includes('NEWNEWNEW01'));
 });
+
+// ---------------------------------------------------------------- test sunucusu (9 Aralık 2026)
+
+test('test sunucusu FCM konularını önekler; önek yoksa hiç göndermez', async () => {
+  const { fcmTopic } = await import('../src/fcm.js');
+  assert.equal(fcmTopic({}, 'youtube-yeni-video'), 'youtube-yeni-video', 'canlı sunucu: önek yok');
+  assert.equal(fcmTopic({ ENVIRONMENT: 'test', FCM_TOPIC_PREFIX: 'test-' }, 'youtube-yeni-video'), 'test-youtube-yeni-video');
+  assert.equal(fcmTopic({ ENVIRONMENT: 'test' }, 'youtube-yeni-video'), null, 'test sunucusunda önek yoksa gerçek konulara gitmemeli');
+});
+
+test('wrangler.toml: test ortamı ayrı ad, ayrı KV, kendine bağlantı ve test- öneki', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const toml = await readFile(new URL('../wrangler.toml', import.meta.url), 'utf8');
+  const env = toml.slice(toml.indexOf('[env.test]'));
+  assert.match(env, /name = "gelecekbilimde-push-test"/);
+  assert.match(env, /id = "__PUSH_TEST_KV_ID__"/);
+  assert.match(env, /service = "gelecekbilimde-push-test"/);
+  assert.match(env, /ENVIRONMENT = "test"/);
+  assert.match(env, /FCM_TOPIC_PREFIX = "test-"/);
+  assert.doesNotMatch(env, /__PUSH_KV_ID__/, 'test ortamı canlı KV\'yi kullanmamalı');
+});
