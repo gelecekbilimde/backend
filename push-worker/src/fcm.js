@@ -79,15 +79,32 @@ export function collapseId(key) {
 }
 
 export async function sendFcm(env, notification, fetchImpl = fetch, collapseKey = undefined) {
+  const topic = fcmTopic(env, notification.topic);
+  if (!topic) return false;
   const sa = serviceAccount(env);
   if (!sa) return false;
   const token = await accessToken(env, sa, fetchImpl);
+  const message = fcmMessage({ ...notification, topic }, collapseKey);
   const res = await fetchImpl(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
     method: 'POST',
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-    body: JSON.stringify(fcmMessage(notification, collapseKey)),
+    body: JSON.stringify(message),
   });
   if (!res.ok) throw new Error(`FCM HTTP ${res.status}: ${await res.text()}`);
-  console.log(`FCM sent "${notification.title}" to topic ${notification.topic}`);
+  console.log(`FCM sent "${notification.title}" to topic ${topic}`);
   return true;
+}
+
+/**
+ * FCM konusu. Test sunucusu (ENVIRONMENT = "test") aynı Firebase projesini kullanır: konular
+ * FCM_TOPIC_PREFIX ("test-") ile öneklenir, böylece yalnızca test sürümüne (GB Test) gider. Test
+ * sunucusunda önek tanımlı değilse hiç gönderilmez: denemeler asla gerçek kullanıcılara ulaşmasın.
+ */
+export function fcmTopic(env, topic) {
+  const prefix = env.FCM_TOPIC_PREFIX || '';
+  if (env.ENVIRONMENT === 'test' && !prefix) {
+    console.error('FCM_TOPIC_PREFIX missing on test server, FCM skipped');
+    return null;
+  }
+  return prefix + topic;
 }

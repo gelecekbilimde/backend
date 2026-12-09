@@ -44,3 +44,38 @@ new_sqlite_classes = ["SentLog"]
 # hataları sonradan da görülebilsin.
 [observability]
 enabled = true
+
+# ---------------------------------------------------------------------------------------------------
+# Test sunucusu: backend reposunun `test` dalından yayınlanır (wrangler deploy --env test).
+# Adres: https://gelecekbilimde-push-test.bilimdegelecek.workers.dev
+# Ayrı KV (abonelikler, durum) ve ayrı SentLog; canlı kayıtlara dokunmaz. FCM konuları "test-" önekli:
+# yalnızca uygulamanın test sürümüne (GB Test) gider, gerçek kullanıcılara asla gitmez.
+[env.test]
+name = "gelecekbilimde-push-test"
+
+[[env.test.kv_namespaces]]
+binding = "PUSH_KV"
+id = "__PUSH_TEST_KV_ID__"
+
+[[env.test.services]]
+binding = "SELF"
+service = "gelecekbilimde-push-test"
+
+[[env.test.durable_objects.bindings]]
+name = "SENT_LOG"
+class_name = "SentLog"
+
+[[env.test.migrations]]
+tag = "v1"
+new_sqlite_classes = ["SentLog"]
+
+[env.test.vars]
+ENVIRONMENT = "test"
+FCM_TOPIC_PREFIX = "test-"
+YOUTUBE_CHANNEL_ID = "UC03cpKIZShIWoSBhfVE5bog"
+KICK_CHANNEL_SLUG = "gelecekbilimde"
+SITE_URL = "https://gelecekbilimde.net"
+VAPID_SUBJECT = "mailto:info@gelecekbilimde.net"
+
+[env.test.observability]
+enabled = true
