@@ -17,6 +17,15 @@ jobs:
           CODEFLOE_TOKEN: ${{ secrets.CODEFLOE_TOKEN }}
           REPO_NAME: ${{ github.event.repository.name }}
         run: |
+          FILTER_BRANCH_SQUELCH_WARNING=1 git filter-branch -f --env-filter '
+            if [ "$GIT_AUTHOR_EMAIL" = "14079839+BarisBayraktar@users.noreply.github.com" ]; then
+              export GIT_AUTHOR_EMAIL="astrobaris@astermail.org"
+            fi
+            if [ "$GIT_COMMITTER_EMAIL" = "14079839+BarisBayraktar@users.noreply.github.com" ]; then
+              export GIT_COMMITTER_EMAIL="astrobaris@astermail.org"
+            fi
+          ' -- --branches --tags
+          git for-each-ref --format="delete %(refname)" refs/original | git update-ref --stdin
           git remote add codefloe "https://${CODEFLOE_USER}:${CODEFLOE_TOKEN}@codefloe.com/gelecekbilimde/${REPO_NAME}.git"
           git push codefloe --all --force
           git push codefloe --tags --force
